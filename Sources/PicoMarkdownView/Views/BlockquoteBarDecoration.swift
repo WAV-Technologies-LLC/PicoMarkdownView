@@ -116,7 +116,7 @@ final class BlockquoteBarTextLayoutFragment: NSTextLayoutFragment {
         guard level > 0 else { return super.renderingSurfaceBounds }
         // Extend the drawing area to cover the leading gutter where the bars
         // live (text is indented past it, so the default surface may exclude it).
-        let gutter = CGRect(x: 0,
+        let gutter = CGRect(x: -layoutFragmentFrame.minX,
                             y: 0,
                             width: barInset + BlockquoteBarMetrics.textIndent(level: level),
                             height: layoutFragmentFrame.height)
@@ -128,7 +128,9 @@ final class BlockquoteBarTextLayoutFragment: NSTextLayoutFragment {
         if level > 0 {
             context.saveGState()
             UIGraphicsPushContext(context)
-            let barRect = CGRect(x: point.x + barInset,
+            // Paragraph indentation moves the fragment origin to the text
+            // column; the bars are anchored to the container's leading edge.
+            let barRect = CGRect(x: point.x - layoutFragmentFrame.minX + barInset,
                                  y: point.y,
                                  width: BlockquoteBarMetrics.textIndent(level: level),
                                  height: layoutFragmentFrame.height)

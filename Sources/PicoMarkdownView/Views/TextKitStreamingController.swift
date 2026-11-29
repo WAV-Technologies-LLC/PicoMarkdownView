@@ -1449,7 +1449,15 @@ final class TextKitStreamingBackend {
         }
         return attributed
 #else
-        return NSAttributedString.picoConverted(from: block.content)
+        let native = NSAttributedString.picoConverted(from: block.content)
+        // A fence drawn as a diagram, and code nested in a quote (which has its
+        // own layout fragment), keep their existing presentation.
+        guard case .fencedCode = block.kind, let code = block.codeBlock,
+              block.mermaidDiagram == nil, native.length > 0,
+              native.attribute(.picoBlockquoteLevel, at: 0, effectiveRange: nil) == nil else {
+            return native
+        }
+        return UIKitCodeBlock.applying(to: native, id: block.id, code: code)
 #endif
     }
 
@@ -1988,6 +1996,11 @@ private final class StreamingTextKit2View: UITextView, UITextViewDelegate, NSTex
            paragraph.attributedString.attribute(.picoBlockquoteLevel, at: 0, effectiveRange: nil) != nil {
             return BlockquoteBarTextLayoutFragment(textElement: textElement, range: textElement.elementRange)
         }
+        if let paragraph = textElement as? NSTextParagraph,
+           paragraph.attributedString.length > 0,
+           paragraph.attributedString.attribute(.picoCodeBlockID, at: 0, effectiveRange: nil) != nil {
+            return UIKitCodeBlockLayoutFragment(textElement: textElement, range: textElement.elementRange)
+        }
         return NSTextLayoutFragment(textElement: textElement, range: textElement.elementRange)
     }
 
@@ -2037,10 +2050,50 @@ private final class StreamingTextKit2View: UITextView, UITextViewDelegate, NSTex
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        layoutCodeBlockCopyButtons()
         notifyMermaidContentWidthIfNeeded()
         notifyContentSizeIfNeeded()
         if !isScrollEnabled {
             invalidateIntrinsicContentSize()
+        }
+    }
+
+    /// One Copy button per code block, keyed by block ID so a streaming block
+    /// keeps its button (and its "Copied" state) as it grows.
+    private var codeBlockCopyButtons: [UInt64: UIKitCodeBlockCopyButton] = [:]
+
+    private func layoutCodeBlockCopyButtons() {
+        guard let layoutManager = textLayoutManager,
+              let contentStorage = layoutManager.textContentManager as? NSTextContentStorage,
+              let text = contentStorage.textStorage else { return }
+        var seen = Set<UInt64>()
+        let full = NSRange(location: 0, length: text.length)
+        text.enumerateAttribute(.picoCodeBlockToolbarHeight, in: full) { value, range, _ in
+            guard value != nil,
+                  let id = (text.attribute(.picoCodeBlockID, at: range.location, effectiveRange: nil) as? NSNumber)?.uint64Value,
+                  let source = text.attribute(.picoCodeBlockSource, at: range.location, effectiveRange: nil) as? String,
+                  let location = contentStorage.location(contentStorage.documentRange.location, offsetBy: range.location),
+                  let fragment = layoutManager.textLayoutFragment(for: location) else { return }
+            layoutManager.ensureLayout(for: fragment.rangeInElement)
+            guard let header = UIKitCodeBlock.slice(for: fragment)?.header else { return }
+            let size = UIKitCodeBlock.buttonSize
+            let origin = fragment.layoutFragmentFrame.origin
+            let frame = CGRect(x: textContainerInset.left + origin.x + header.maxX - size - 4,
+                               y: textContainerInset.top + origin.y + header.midY - size / 2,
+                               width: size, height: size)
+            let button = codeBlockCopyButtons[id] ?? {
+                let button = UIKitCodeBlockCopyButton(frame: frame)
+                codeBlockCopyButtons[id] = button
+                addSubview(button)
+                return button
+            }()
+            button.source = source
+            if button.frame != frame { button.frame = frame }
+            seen.insert(id)
+        }
+        for (id, button) in codeBlockCopyButtons where !seen.contains(id) {
+            button.removeFromSuperview()
+            codeBlockCopyButtons[id] = nil
         }
     }
 

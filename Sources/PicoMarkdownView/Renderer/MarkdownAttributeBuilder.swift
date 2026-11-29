@@ -591,7 +591,9 @@ actor MarkdownAttributeBuilder {
         var imageIndex = 0
         let result = NSMutableAttributedString()
         if let prefix {
-            result.append(NSAttributedString(string: prefix, attributes: [.font: font]))
+            result.append(NSAttributedString(string: prefix, attributes: [
+                .font: font, .foregroundColor: PlatformColor.rendererLabel
+            ]))
         }
         let bodyRuns = sanitizeInlineRuns(snapshot.inlineRuns ?? [], kind: snapshot.kind)
         let inlineImages = collectImages(from: bodyRuns, blockID: snapshot.id, counter: &imageIndex)
@@ -668,7 +670,9 @@ actor MarkdownAttributeBuilder {
         trimTrailingNewlines(in: body)
 
         let bulletPrefix = bulletText + " "
-        let rendered = NSMutableAttributedString(string: bulletPrefix, attributes: [.font: bodyFont])
+        let rendered = NSMutableAttributedString(string: bulletPrefix, attributes: [
+            .font: bodyFont, .foregroundColor: PlatformColor.rendererLabel
+        ])
         rendered.append(body)
 
         // Spacing via margin collapsing
@@ -1193,7 +1197,17 @@ actor MarkdownAttributeBuilder {
 
         let styledBody = NSMutableAttributedString(attributedString: body)
         if styledBody.length > 0 {
-            styledBody.addAttributes(bodyAttributes, range: NSRange(location: 0, length: styledBody.length))
+            let bodyRange = NSRange(location: 0, length: styledBody.length)
+            styledBody.addAttribute(.paragraphStyle, value: paragraphStyle, range: bodyRange)
+            // Fill in only what a run lacks: overwriting the font would flatten
+            // bold, italic and inline code inside the quote, and overwriting
+            // the color would un-color its links.
+            styledBody.enumerateAttribute(.font, in: bodyRange) { value, range, _ in
+                if value == nil { styledBody.addAttribute(.font, value: bodyFont, range: range) }
+            }
+            styledBody.enumerateAttribute(.foregroundColor, in: bodyRange) { value, range, _ in
+                if value == nil { styledBody.addAttribute(.foregroundColor, value: textColor, range: range) }
+            }
         }
 
         let result = NSMutableAttributedString(attributedString: styledBody)
@@ -1439,8 +1453,11 @@ actor MarkdownAttributeBuilder {
                                                    baseFont: baseFont)
         }
 
+        // An explicit label color: a UITextView draws uncolored text black,
+        // which is unreadable in dark mode.
         var attributes: [NSAttributedString.Key: Any] = [
-            .font: font(for: run.style, baseFont: baseFont)
+            .font: font(for: run.style, baseFont: baseFont),
+            .foregroundColor: PlatformColor.rendererLabel
         ]
         if run.style.contains(.strikethrough) {
             attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
