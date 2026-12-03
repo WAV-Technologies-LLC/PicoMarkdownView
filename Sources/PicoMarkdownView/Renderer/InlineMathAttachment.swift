@@ -15,14 +15,22 @@ typealias InlineMathPlatformFont = NSFont
 
 enum InlineMathAttachment {
     static func mathString(tex: String, display: Bool, baseFont: InlineMathPlatformFont) -> NSAttributedString {
-        if let rendered = renderedAttachmentString(tex: tex, display: display, baseFont: baseFont) {
+        let normalized = normalizedTeX(tex)
+        if let rendered = renderedAttachmentString(tex: normalized, display: display, baseFont: baseFont) {
             return rendered
         }
-        if let sanitized = sanitizedFallbackTeX(from: tex), sanitized != tex,
+        if let sanitized = sanitizedFallbackTeX(from: normalized), sanitized != normalized,
            let rendered = renderedAttachmentString(tex: sanitized, display: display, baseFont: baseFont) {
             return rendered
         }
-        return NSAttributedString(string: tex)
+        // Unrenderable TeX: show the source in the body font and the label color, so it
+        // stays readable in dark mode instead of drawing in the default (black) color.
+#if canImport(UIKit)
+        let color = UIColor.label
+#else
+        let color = NSColor.labelColor
+#endif
+        return NSAttributedString(string: tex, attributes: [.font: baseFont, .foregroundColor: color])
     }
 
     static func sanitizedFallbackTeX(from tex: String) -> String? {
@@ -36,40 +44,83 @@ enum InlineMathAttachment {
         return nil
     }
 
+    /// Rewrites common LaTeX commands SwiftMath doesn't know into ones it does.
+    static func normalizedTeX(_ tex: String) -> String {
+        guard tex.contains("\\") else { return tex }
+        var out = tex
+        // \pmod{n} / \pmod n -> (mod n); \pod{n} -> (n)
+        out = replacing(#"\\pmod\s*(\{[^{}]*\}|\\?[A-Za-z0-9]+)"#, in: out) { arg in
+            "\\;(\\mathrm{mod}\\;\(stripBraces(arg)))"
+        }
+        out = replacing(#"\\pod\s*(\{[^{}]*\}|\\?[A-Za-z0-9]+)"#, in: out) { arg in
+            "\\;(\(stripBraces(arg)))"
+        }
+        out = replacing(#"\\bmod(?![A-Za-z])"#, in: out) { _ in "\\,\\mathrm{mod}\\," }
+        out = replacing(#"\\mod(?![A-Za-z])"#, in: out) { _ in "\\;\\mathrm{mod}\\;" }
+        out = replacing(#"\\operatorname\*?(?![A-Za-z])"#, in: out) { _ in "\\mathrm" }
+        out = replacing(#"\\[dt]frac(?![A-Za-z])"#, in: out) { _ in "\\frac" }
+        out = replacing(#"\\implies(?![A-Za-z])"#, in: out) { _ in "\\Rightarrow" }
+        out = replacing(#"\\impliedby(?![A-Za-z])"#, in: out) { _ in "\\Leftarrow" }
+        out = replacing(#"\\dots(?![A-Za-z])"#, in: out) { _ in "\\ldots" }
+        out = replacing(#"\\tag\*?\s*\{[^{}]*\}"#, in: out) { _ in "" }
+        return out
+    }
+
+    private static func stripBraces(_ arg: String) -> String {
+        if arg.hasPrefix("{"), arg.hasSuffix("}") { return String(arg.dropFirst().dropLast()) }
+        return arg
+    }
+
+    private static func replacing(_ pattern: String, in text: String, with make: (String) -> String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        let ns = text as NSString
+        var result = ""
+        var last = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            result += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            let group = match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound
+                ? ns.substring(with: match.range(at: 1)) : ""
+            result += make(group)
+            last = match.range.location + match.range.length
+        }
+        result += ns.substring(from: last)
+        return result
+    }
+
     private static func renderedAttachmentString(tex: String,
                                                  display: Bool,
                                                  baseFont: InlineMathPlatformFont) -> NSAttributedString? {
         let fontSize = baseFont.pointSize
-        let mode: MTMathUILabelMode = display ? .display : .text
 #if canImport(UIKit)
         let textColor = MTColor.label
 #else
         let textColor = MTColor.labelColor
 #endif
+        let insets = MTEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
 
-        let imageGenerator = MTMathImage(latex: tex,
-                                         fontSize: fontSize,
-                                         textColor: textColor,
-                                         labelMode: mode,
-                                         textAlignment: .left)
+        // Fira Math is a sans-serif math font whose x-height and weight sit close to the
+        // system font, so inline math reads as part of the sentence.
+        var generator = MathImage(latex: tex,
+                                  fontSize: fontSize,
+                                  textColor: textColor,
+                                  labelMode: display ? .display : .text,
+                                  textAlignment: .left)
+        generator.font = .firaFont
+        generator.contentInsets = insets
 
-        let insetValue: CGFloat = 2
-        imageGenerator.contentInsets = MTEdgeInsets(top: insetValue, left: 2, bottom: insetValue, right: 2)
+        let (error, imageAny, layout) = generator.asImage()
+        guard error == nil, let image = imageAny, let layout else { return nil }
 
-        let (_, imageAny) = imageGenerator.asImage()
-        guard let image = imageAny else { return nil }
+        // Put the math baseline on the text baseline. MathImage centres the formula in the
+        // image with the baseline `descent + bottom inset` above the bottom edge (it pads
+        // formulas shorter than half the font size), so offset the attachment by that much.
+        let size = image.size
+        let inkHeight = max(layout.ascent + layout.descent, fontSize / 2)
+        let available = size.height - insets.top - insets.bottom
+        let baselineFromBottom = (available - inkHeight) / 2 + layout.descent + insets.bottom
 
         let attachment = NSTextAttachment()
-        let size = image.size
-        let baselineOffset = (size.height - fontSize) / 2
-        let yOffset: CGFloat
-        if display {
-            yOffset = -baselineOffset
-        } else {
-            let inlineOffset = min(0, baseFont.descender + baselineOffset)
-            yOffset = inlineOffset
-        }
-        attachment.bounds = CGRect(x: 0, y: yOffset, width: size.width, height: size.height)
+        attachment.bounds = CGRect(x: 0, y: -baselineFromBottom, width: size.width, height: size.height)
         attachment.image = image
         return NSAttributedString(attachment: attachment)
     }

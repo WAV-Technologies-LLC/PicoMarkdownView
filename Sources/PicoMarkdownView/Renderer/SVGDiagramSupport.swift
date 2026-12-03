@@ -28,10 +28,12 @@ enum SVGDiagramSupport {
 }
 
 extension MarkdownRenderTheme {
-    /// Opts in to rendering `svg` fences as vector graphics on macOS.
-    /// While streaming, open fences show a delayed loading row instead of XML.
-    /// The SVG is decoded on closure. Invalid final SVG falls back to code.
-    /// UIKit rendering and raw HTML blocks are unchanged. Like the other theme
+    /// Opts in to rendering `svg` fences as graphics. On macOS, open fences
+    /// show a delayed loading row instead of XML and the SVG is decoded on
+    /// closure. On iOS the source streams as code and, once the fence closes,
+    /// is drawn as a picture inside the code block (whose Copy button still
+    /// copies the source). Invalid final SVG falls back to code on both.
+    /// Raw HTML blocks are unchanged. Like the other theme
     /// settings, this is captured when a PicoMarkdownView is constructed.
     public func withSVGRendering(_ enabled: Bool = true) -> MarkdownRenderTheme {
         MarkdownRenderTheme(bodyFont: bodyFont,

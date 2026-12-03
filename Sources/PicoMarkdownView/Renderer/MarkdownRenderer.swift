@@ -652,6 +652,10 @@ actor MarkdownRenderer {
                isVegaLiteLanguage(language) { return true }
         }
 #endif
+#if canImport(UIKit)
+        if theme.svgRenderingEnabled, block.snapshot.isClosed, case let .fencedCode(language) = block.kind,
+           SVGDiagramSupport.isSVGLanguage(language) { return true }
+#endif
         guard theme.mermaidRenderingMode.isEnabled else { return false }
         if block.mermaidDiagram != nil {
             return true

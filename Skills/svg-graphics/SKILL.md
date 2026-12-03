@@ -17,8 +17,9 @@ proportions carry information, such as matrices or a labeled technical figure.
 
 ## Client behavior
 
-- PicoMarkdownView requires the app's SVG option on macOS 27. SVG previews are
-  off by default. iOS retains the SVG source as a code block. Do not promise a
+- PicoMarkdownView requires the app's SVG option. SVG previews are off by
+  default. On iOS the graphic is drawn on a light card once the fence closes;
+  `<style>` supports only type, class and id selectors there. Do not promise a
   rendered graphic when this option is unavailable; include its key meaning in
   prose and use supported Markdown, math, or Mermaid instead.
 - Complete static documents are decoded when the fence closes; partial XML is

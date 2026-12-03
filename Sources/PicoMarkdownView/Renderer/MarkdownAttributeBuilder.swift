@@ -61,6 +61,10 @@ actor MarkdownAttributeBuilder {
     }
 
     private var mermaidPreviews: [BlockID: MermaidPreview] = [:]
+#if canImport(UIKit)
+    /// The last drawing of each closed `svg` fence, keyed by source, width and scale.
+    private var svgFenceImages: [BlockID: (key: String, image: UIImage)] = [:]
+#endif
     private var nextMermaidPreviewGeneration: UInt64 = 0
 
     func discardMermaidPreviews(for ids: Set<BlockID>) {
@@ -343,6 +347,11 @@ actor MarkdownAttributeBuilder {
                     table: nil, listItem: nil, blockquote: nil, math: nil, images: [],
                     codeBlock: RenderedCodeBlock(code: graphic.source, language: graphic.language),
                     svgGraphic: graphic)
+            }
+#endif
+#if canImport(UIKit)
+            if let svg = await renderSVGFenceIfAvailable(snapshot: snapshot, previousBlockKind: previousBlockKind) {
+                return svg
             }
 #endif
             if let mermaid = await renderMermaidFenceIfAvailable(snapshot: snapshot, previousBlockKind: previousBlockKind) {
@@ -1080,6 +1089,59 @@ actor MarkdownAttributeBuilder {
         }
         if let presentation { mermaidPreviews[snapshot.id]?.diagram = presentation }
         return mermaidPreviews[snapshot.id]?.diagram
+    }
+#endif
+
+#if canImport(UIKit)
+    /// A closed, opted-in `svg` fence drawn as a picture. It keeps the code
+    /// block's frame, so the header still names the language and its Copy
+    /// button copies the SVG source. While the fence is open the source
+    /// streams as code; an SVG the rasterizer can't read stays code.
+    private func renderSVGFenceIfAvailable(snapshot: BlockSnapshot,
+                                           previousBlockKind: BlockKind?) async -> RenderedContentResult? {
+        guard theme.svgRenderingEnabled, snapshot.isClosed,
+              case let .fencedCode(language) = snapshot.kind,
+              SVGDiagramSupport.isSVGLanguage(language) else { return nil }
+        let source = snapshot.codeText ?? ""
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+
+        let maxWidth = effectiveAttachmentMaxWidth().map { max(1, $0 - UIKitCodeBlock.horizontalPadding * 2) }
+        let scale = await mermaidRenderScale()
+        let key = "\(source.hashValue)|\(maxWidth ?? 0)|\(scale)"
+        let image: UIImage
+        if let cached = svgFenceImages[snapshot.id], cached.key == key {
+            image = cached.image
+        } else {
+            guard let rendered = SVGFenceImage.make(source: source, scale: scale) else {
+                svgFenceImages[snapshot.id] = nil
+                return nil
+            }
+            image = rendered
+            svgFenceImages[snapshot.id] = (key, rendered)
+        }
+
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = CGRect(origin: .zero, size: constrainImageSize(image.size, maxWidth: maxWidth))
+
+        let spacing = collapsedSpacing(for: snapshot.kind, previousKind: previousBlockKind)
+        let paragraph = makeCodeParagraphStyle(lineHeightMultiple: 1,
+                                               spacingBefore: spacing.spacingBefore,
+                                               spacingAfter: spacing.spacingAfter)
+        let result = NSMutableAttributedString(attachment: attachment)
+        result.append(NSAttributedString(string: "\n", attributes: [.font: bodyFont]))
+        let full = NSRange(location: 0, length: result.length)
+        result.addAttribute(.paragraphStyle, value: paragraph, range: full)
+        if let codeTheme = theme.codeBlockTheme, codeTheme.backgroundColor != .clear {
+            result.addAttribute(.backgroundColor, value: codeTheme.resolvedBackgroundColor(), range: full)
+        }
+        return RenderedContentResult(attributed: AttributedString(result),
+                                     table: nil,
+                                     listItem: nil,
+                                     blockquote: nil,
+                                     math: nil,
+                                     images: [],
+                                     codeBlock: RenderedCodeBlock(code: source, language: language))
     }
 #endif
 

@@ -6,7 +6,7 @@ import CoreGraphics
 /// One element of the SVG subset Pele emits. See `PeleSVGDocument`.
 final class PeleSVGElement {
     let name: String
-    let attributes: [String: String]
+    var attributes: [String: String]
     var children: [PeleSVGNode] = []
 
     init(name: String, attributes: [String: String]) {
