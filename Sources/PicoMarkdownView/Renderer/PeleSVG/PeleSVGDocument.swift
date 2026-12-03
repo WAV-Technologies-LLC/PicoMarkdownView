@@ -266,6 +266,8 @@ struct PeleSVGStyle {
     var letterSpacing: CGFloat = 0
     var wordSpacing: CGFloat = 0
     var preserveSpace = false
+    /// `paint-order` puts the stroke under the fill (text halos).
+    var strokeBeforeFill = false
 
     // Not inherited; reset for every element.
     var opacity: CGFloat = 1
@@ -280,7 +282,7 @@ struct PeleSVGStyle {
         "fill", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "stroke-dashoffset",
         "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "opacity", "color",
         "font-family", "font-size", "font-weight", "font-style", "font", "text-decoration",
-        "text-anchor", "letter-spacing", "word-spacing", "baseline-shift", "rx", "ry", "stop-color", "stop-opacity"
+        "text-anchor", "letter-spacing", "word-spacing", "baseline-shift", "rx", "ry", "stop-color", "stop-opacity", "paint-order"
     ]
 
     /// Layers `element`'s presentation attributes and `style` declarations
@@ -367,6 +369,13 @@ struct PeleSVGStyle {
         case "text-decoration":
             underline = value.contains("underline")
             strikethrough = value.contains("line-through")
+        case "paint-order":
+            let order = value.lowercased().split(whereSeparator: \.isWhitespace)
+            if order.first == "normal" {
+                strokeBeforeFill = false
+            } else if let stroke = order.firstIndex(of: "stroke") {
+                strokeBeforeFill = order.firstIndex(of: "fill").map { stroke < $0 } ?? true
+            }
         case "text-anchor":
             switch value {
             case "middle": textAnchor = .middle

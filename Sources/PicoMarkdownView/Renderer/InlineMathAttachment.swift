@@ -96,7 +96,7 @@ enum InlineMathAttachment {
 #else
         let textColor = MTColor.labelColor
 #endif
-        let insets = MTEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+        let insets = MTEdgeInsets(top: 2, left: 1, bottom: 2, right: 1)
 
         // Fira Math is a sans-serif math font whose x-height and weight sit close to the
         // system font, so inline math reads as part of the sentence.

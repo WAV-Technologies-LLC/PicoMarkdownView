@@ -41,6 +41,10 @@ actor MarkdownAttributeBuilder {
     private var runtimeMermaidMaxWidth: CGFloat?
     private let mermaidPreviewTiming: MermaidPreviewTiming
     private let embeddedBlockRenderers: [PicoEmbeddedBlockRenderer]
+#if canImport(UIKit)
+    /// The last drawing of each closed `svg` fence, keyed by source, width and scale.
+    private var svgFenceImages: [BlockID: (key: String, image: UIImage)] = [:]
+#endif
 
 #if canImport(AppKit)
     /// Cached geometry and its successful width must travel together when
@@ -61,10 +65,6 @@ actor MarkdownAttributeBuilder {
     }
 
     private var mermaidPreviews: [BlockID: MermaidPreview] = [:]
-#if canImport(UIKit)
-    /// The last drawing of each closed `svg` fence, keyed by source, width and scale.
-    private var svgFenceImages: [BlockID: (key: String, image: UIImage)] = [:]
-#endif
     private var nextMermaidPreviewGeneration: UInt64 = 0
 
     func discardMermaidPreviews(for ids: Set<BlockID>) {

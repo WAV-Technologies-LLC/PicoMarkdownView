@@ -229,6 +229,9 @@ extension PeleSVGDocument {
     }
 
     private func paint(_ path: CGPath, style: PeleSVGStyle, in context: CGContext, strokesAsFills: Bool) {
+        if style.strokeBeforeFill {
+            strokePath(path, style: style, in: context, strokesAsFills: strokesAsFills)
+        }
         if case let .gradient(id, _) = style.fill, let gradient = gradients[id] {
             fill(path, with: gradient, opacity: style.fillOpacity, in: context)
         } else if let color = style.resolvedColor(style.fill, opacity: style.fillOpacity) {
@@ -236,7 +239,12 @@ extension PeleSVGDocument {
             context.addPath(path)
             context.fillPath()
         }
+        if !style.strokeBeforeFill {
+            strokePath(path, style: style, in: context, strokesAsFills: strokesAsFills)
+        }
+    }
 
+    private func strokePath(_ path: CGPath, style: PeleSVGStyle, in context: CGContext, strokesAsFills: Bool) {
         if style.strokeWidth > 0, let color = style.resolvedColor(style.stroke, opacity: style.strokeOpacity) {
             context.setStrokeColor(color)
             context.setLineWidth(style.strokeWidth)
@@ -356,6 +364,10 @@ extension PeleSVGDocument {
             for (run, line) in zip(chunk, lines) {
                 let shift = run.style.baselineShift * style.fontSize
                 let baseline = pen.y - shift
+                if let strokeLine = line.strokeLine {
+                    context.textPosition = CGPoint(x: x, y: baseline)
+                    CTLineDraw(strokeLine, context)
+                }
                 context.textPosition = CGPoint(x: x, y: baseline)
                 CTLineDraw(line.line, context)
                 if run.style.strikethrough, line.width > 0,
@@ -443,6 +455,8 @@ extension PeleSVGDocument {
         var line: CTLine
         var width: CGFloat
         var font: CTFont
+        /// With `paint-order: stroke`, the stroke-only pass drawn under `line`.
+        var strokeLine: CTLine? = nil
     }
 
     private func makeLine(for run: TextRun) -> MeasuredLine {
@@ -468,12 +482,22 @@ extension PeleSVGDocument {
         // unfilled text pass behind the filled one. CoreText takes the
         // stroke width as a percentage of the font size; a negative value
         // strokes and fills, a positive one strokes only.
+        var strokeAttributes: [NSAttributedString.Key: Any]?
         if run.style.strokeWidth > 0, run.style.fontSize > 0,
            let strokeColor = run.style.resolvedColor(run.style.stroke, opacity: run.style.strokeOpacity) {
             let percent = run.style.strokeWidth / run.style.fontSize * 100
             let hasFill = run.style.resolvedColor(run.style.fill, opacity: run.style.fillOpacity) != nil
-            attributes[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = strokeColor
-            attributes[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = hasFill ? -percent : percent
+            if hasFill, run.style.strokeBeforeFill {
+                // CoreText strokes over the fill. A halo is a separate
+                // stroke-only pass underneath the plain filled text.
+                var halo = attributes
+                halo[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = strokeColor
+                halo[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = percent
+                strokeAttributes = halo
+            } else {
+                attributes[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = strokeColor
+                attributes[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = hasFill ? -percent : percent
+            }
         }
         let attributed = NSMutableAttributedString(string: run.text, attributes: attributes)
         if run.style.wordSpacing != 0 {
@@ -491,7 +515,10 @@ extension PeleSVGDocument {
         }
         let line = CTLineCreateWithAttributedString(attributed)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        return MeasuredLine(line: line, width: width, font: font)
+        let strokeLine = strokeAttributes.map {
+            CTLineCreateWithAttributedString(NSAttributedString(string: run.text, attributes: $0))
+        }
+        return MeasuredLine(line: line, width: width, font: font, strokeLine: strokeLine)
     }
 }
 
