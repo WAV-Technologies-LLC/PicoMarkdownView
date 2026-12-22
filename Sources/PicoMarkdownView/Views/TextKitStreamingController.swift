@@ -1984,6 +1984,25 @@ private extension NSRange {
 }
 
 #if canImport(UIKit)
+/// A text container that is always unbounded in height.
+///
+/// A non-scrolling `UITextView` keeps its container as tall as its frame, and
+/// TextKit throws away the layout of the whole document each time the
+/// container changes size. A growing reply changes height on every update, so
+/// it was laid out from the top several times per update. With the height
+/// fixed, only edited paragraphs are laid out again.
+private final class UnboundedHeightTextContainer: NSTextContainer {
+    private static let unboundedHeight: CGFloat = 10_000_000
+
+    override var size: CGSize {
+        get { super.size }
+        set {
+            let fixed = CGSize(width: newValue.width, height: Self.unboundedHeight)
+            if fixed != super.size { super.size = fixed }
+        }
+    }
+}
+
 @MainActor
 private final class StreamingTextKit2View: UITextView, UITextViewDelegate, NSTextLayoutManagerDelegate {
     // Nonisolated: NSTextLayoutManagerDelegate is not main-actor bound (TextKit 2
@@ -2007,11 +2026,19 @@ private final class StreamingTextKit2View: UITextView, UITextViewDelegate, NSTex
     var onMermaidContentWidthChanged: ((CGFloat?) -> Void)?
     var onContentSizeChanged: ((CGSize) -> Void)?
     var linkActionHandler: ((URL, String) -> Void)?
+    /// Nothing else is guaranteed to keep the TextKit 2 stack alive.
+    private let contentStorage: NSTextContentStorage
+    private var lastFittedWidth: CGFloat = 0
     private var lastMermaidWidthBucket: Int?
     private var lastReportedContentSize: CGSize = CGSize(width: -1, height: -1)
 
     init(backend: TextKitStreamingBackend) {
-        super.init(frame: .zero, textContainer: nil)
+        let container = UnboundedHeightTextContainer(size: .zero)
+        let layoutManager = NSTextLayoutManager()
+        layoutManager.textContainer = container
+        contentStorage = NSTextContentStorage()
+        contentStorage.addTextLayoutManager(layoutManager)
+        super.init(frame: .zero, textContainer: container)
         // UITextView has no `textContentStorage` accessor (that is NSTextView
         // API); reach the storage through the layout manager's content manager.
         if let layoutManager = textLayoutManager,
@@ -2036,8 +2063,19 @@ private final class StreamingTextKit2View: UITextView, UITextViewDelegate, NSTex
     override var intrinsicContentSize: CGSize {
         guard !isScrollEnabled else { return super.intrinsicContentSize }
         let targetWidth = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width
-        let size = sizeThatFits(CGSize(width: targetWidth, height: .greatestFiniteMagnitude))
-        return CGSize(width: UIView.noIntrinsicMetric, height: size.height)
+        return CGSize(width: UIView.noIntrinsicMetric, height: fittedHeight(forWidth: targetWidth))
+    }
+
+    /// The document's height at `width`. Unlike `sizeThatFits`, this reuses the
+    /// layout TextKit already has.
+    private func fittedHeight(forWidth width: CGFloat) -> CGFloat {
+        let insets = textContainerInset
+        guard let layoutManager = textLayoutManager else {
+            return sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        }
+        textContainer.size = CGSize(width: max(0, width - insets.left - insets.right), height: 0)
+        layoutManager.ensureLayout(for: layoutManager.documentRange)
+        return (layoutManager.usageBoundsForTextContainer.maxY + insets.top + insets.bottom).rounded(.up)
     }
 
     override func didMoveToWindow() {
@@ -2053,7 +2091,9 @@ private final class StreamingTextKit2View: UITextView, UITextViewDelegate, NSTex
         layoutCodeBlockCopyButtons()
         notifyMermaidContentWidthIfNeeded()
         notifyContentSizeIfNeeded()
-        if !isScrollEnabled {
+        // Content changes invalidate the size themselves; here only a new width matters.
+        if !isScrollEnabled, bounds.width != lastFittedWidth {
+            lastFittedWidth = bounds.width
             invalidateIntrinsicContentSize()
         }
     }
@@ -2109,8 +2149,7 @@ private final class StreamingTextKit2View: UITextView, UITextViewDelegate, NSTex
 
     private func notifyContentSizeIfNeeded() {
         guard let onContentSizeChanged, bounds.width > 0 else { return }
-        let fitted = sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude))
-        let newSize = CGSize(width: bounds.width, height: fitted.height)
+        let newSize = CGSize(width: bounds.width, height: fittedHeight(forWidth: bounds.width))
         guard abs(newSize.width - lastReportedContentSize.width) > 0.5
                 || abs(newSize.height - lastReportedContentSize.height) > 0.5 else { return }
         lastReportedContentSize = newSize
